@@ -1,0 +1,74 @@
+AstroGati Admin: backend category API issue
+================================================
+
+The category page fallback is shown because the admin category API fails. This
+is a backend routing/authentication problem; the frontend uses the admin list
+endpoint declared in services/endpoints/endpoints.ts:
+
+  GET /admin/category/
+
+The backend mounts this router at /admin/category in src/routes/index.js.
+The category controller's getCategories handler is a normal GET handler and
+does not require a request body. The failure happens before the controller is
+reached.
+
+Confirmed failures
+------------------
+
+1. A normal GET /admin/category/?type=astrologer&page=1&limit=20 returns HTTP
+   500 with:
+
+     Cannot destructure property 'email' of 'req.body' as it is undefined.
+
+2. src/middlewares/auth.middleware.js reads `email` from `req.body`. A GET
+   request has no body, and admin API authorization must use the Bearer access
+   token sent in the Authorization header instead of requiring an email in the
+   body.
+
+3. If a body is supplied to get past that first error, the category router
+   returns:
+
+     Class constructor RoleMiddleware cannot be invoked without 'new'
+
+   src/routes/admin/category.routes.js already installs
+   `RoleMiddleware.validateRole` with `router.use(...)`, but each route also
+   passes the `RoleMiddleware` class itself as middleware. Express cannot call
+   a class constructor as a middleware function.
+
+Required backend changes
+------------------------
+
+1. Update src/middlewares/auth.middleware.js so the admin-role middleware:
+   - verifies the `Authorization: Bearer <accessToken>` header using the
+     existing src/middlewares/verify.middleware.js (which verifies JWTs with
+     JWT_SECRET and sets req.user), or applies equivalent verification;
+   - checks that the authenticated user's role is `admin`;
+   - does not read `email` from req.body. If current database role changes
+     must take effect before the token expires, load the user by the verified
+     token's user id and check the database role before calling next().
+
+2. Update src/routes/admin/category.routes.js to install the middleware once
+   and pass only controller handlers on each route. For example, keep
+   `router.use(RoleMiddleware.validateRole)` and remove the `RoleMiddleware`
+   argument from the POST, GET, PUT, and DELETE route declarations.
+
+3. Keep the category controller's GET handler body-free. It can continue to
+   return the category list; the authenticated admin identity should come from
+   the verified token attached to the request.
+
+Expected behavior after the backend fix
+---------------------------------------
+
+- GET /admin/category/ returns categories for a valid admin Bearer token.
+- Requests without a valid token return 401.
+- Requests with a valid non-admin token return 403.
+- Category create, detail, update, and delete routes reach their controller
+  handlers instead of failing in middleware dispatch.
+
+The frontend currently falls back to GET /user/categories/categories when the
+admin list endpoint fails. That endpoint only returns active categories and
+cannot support admin create, edit, delete, or status changes. The frontend
+disables those actions in fallback mode to avoid presenting non-working
+controls.
+
+No backend files were changed while preparing this report.

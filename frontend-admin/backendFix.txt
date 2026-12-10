@@ -1,0 +1,148 @@
+Backend fix: AstroGati admin category routes
+============================================
+
+This file is a patch guide. It does not modify the backend.
+
+Affected files
+--------------
+
+1. E:\AstroGati\astrology\src\middlewares\auth.middleware.js
+2. E:\AstroGati\astrology\src\routes\admin\category.routes.js
+
+The frontend request is GET /admin/category/ with a Bearer access token and
+pagination/type query parameters. The API is mounted at /admin/category from
+src/routes/index.js. The GET category controller does not need a request body.
+
+Problem 1: admin auth reads email from req.body
+----------------------------------------------
+
+In auth.middleware.js, line 7 currently destructures email from req.body. A GET
+request has no JSON body, so it throws before the category controller runs.
+The login endpoint already issues signed access tokens with id, email, and role
+claims. verify.middleware.js already verifies the Bearer token with JWT_SECRET
+and assigns the decoded claims to req.user.
+
+Replace the contents of src/middlewares/auth.middleware.js with:
+
+  const User = require("../models/user.model");
+  const verifyAccessToken = require("./verify.middleware");
+
+  class RoleMiddleware {
+    static validateRole = (req, res, next) => {
+      return verifyAccessToken(req, res, async () => {
+        try {
+          // verifyAccessToken sets req.user from the signed token. The login
+          // controller signs the Mongo user id as the `id` claim.
+          const user = await User.findById(req.user.id)
+            .select("name email role isVerified");
+
+          if (!user) {
+            return res.status(401).json({
+              status: false,
+              message: "User not found",
+            });
+          }
+
+          // Check the current database role, so a demoted user cannot keep
+          // admin access until their access token expires.
+          if (user.role !== "admin") {
+            return res.status(403).json({
+              status: false,
+              message: "Admin access only",
+            });
+          }
+
+          req.userRole = user.role;
+          req.user = user;
+          return next();
+        } catch (error) {
+          return res.status(500).json({
+            status: false,
+            message: "Could not verify administrator access",
+          });
+        }
+      });
+    };
+  }
+
+  module.exports = RoleMiddleware;
+
+Problem 2: the class is also passed as a route handler
+------------------------------------------------------
+
+In category.routes.js, line 10 correctly installs
+RoleMiddleware.validateRole for all routes. Lines 12, 15, 18, 21, and 24 then
+incorrectly pass the RoleMiddleware class itself. Express tries to call the
+class constructor as a function, producing:
+
+  Class constructor RoleMiddleware cannot be invoked without 'new'
+
+Keep the middleware installation once and remove the RoleMiddleware argument
+from each route. Replace lines 10-24 with:
+
+  router.use(RoleMiddleware.validateRole);
+
+  // Add category
+  router.post("/add", AstrologerCategoryController.addCategory);
+
+  // Get all categories
+  router.get("/", AstrologerCategoryController.getCategories);
+
+  // Get category by ID
+  router.get("/:id", AstrologerCategoryController.getCategoryById);
+
+  // Update category
+  router.put("/:id", AstrologerCategoryController.updateCategory);
+
+  // Delete category
+  router.delete("/:id", AstrologerCategoryController.deleteCategory);
+
+Expected result
+---------------
+
+- GET /admin/category/ with a valid admin Bearer token reaches
+  AstrologerCategoryController.getCategories and returns the category list.
+- Missing/invalid/expired tokens return 401 from verify.middleware.js.
+- A valid token whose user is not an admin returns 403.
+- Add, get-by-id, update, and delete requests reach their controller handlers.
+- The frontend admin list request succeeds and exits its read-only public API
+  fallback. Create/edit/delete/status controls become available again.
+
+After applying the backend patch, restart the API and verify the admin list
+request with a fresh login token. Do not put a real access token in this file,
+logs, or source code.
+
+No files under E:\AstroGati\astrology were modified to prepare this guide.
+
+Additional API gaps found during the follow-up integration check
+-----------------------------------------------------------------
+
+Astrologer category assignment cannot currently be created or edited through
+the existing astrologer API:
+
+- src/controllers/admin/astrologer.controller.js looks up `value.category`.
+- src/validations/astrologer.validation.js omits `category` from both the
+  create and update Joi schemas. With Joi's default unknown-key behavior, a
+  submitted category is rejected; without it, the controller cannot find the
+  category.
+- Add `category: Joi.string().hex().length(24).required()` to the create
+  schema, and `category: Joi.string().hex().length(24)` to the update schema.
+  Continue validating that the selected category exists and is active in the
+  controller.
+
+The backend has no separate gemstone-category entity or CRUD endpoint. The
+gemstone model stores `category` as a string. The frontend therefore displays
+distinct values already used by gemstones as read-only gemstone categories;
+creating or managing gemstone category records requires backend API/model
+support.
+
+The login controller defaults access tokens to five minutes
+(`ACCESS_TOKEN_EXPIRES_IN || "5m"`), but auth.routes.js has no refresh-token
+endpoint. After the access token expires, protected API requests return 401.
+Add a refresh endpoint or configure an appropriate access-token lifetime if
+admins should stay signed in without logging in again.
+
+The current astrologer and gemstone admin route files do not install
+verifyAccessToken plus the admin-role middleware. The protected category router
+is now guarded, but these other write endpoints should receive the same admin
+authentication before exposing the dashboard in production.
