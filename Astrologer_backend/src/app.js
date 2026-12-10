@@ -25,8 +25,8 @@ app.use(
             "http://localhost:3001",
             "http://localhost:5173",
             "http://localhost:5174",
-            ASTROGATI_WEBSITE,
-            ASTROGATI_ADMIN
+            process.env.ASTROGATI_WEBSITE,
+            process.env.ASTROGATI_ADMIN
         ],
         methods: ["POST", "GET", "PUT", "DELETE", "PATCH"],
         credentials: true,
