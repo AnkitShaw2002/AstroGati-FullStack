@@ -6,7 +6,6 @@ AstroGati brings personalized astrology tools, astrologer discovery and booking,
 
 - **Customer website:** [astrogati-web.vercel.app](https://astrogati-web.vercel.app/)
 - **Admin portal:** [astrogati-admin.vercel.app](https://astrogati-admin.vercel.app/)
-- **API and Swagger docs:** [Backend](https://astrogati-fullstack.onrender.com/) | [API docs](https://astrogati-fullstack.onrender.com/api-docs)
 
 ## Customer journey
 
